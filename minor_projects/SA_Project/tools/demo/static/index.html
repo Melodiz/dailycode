@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Acoustic Keystroke Cockpit · AIE 3005</title>
+  <link rel="stylesheet" href="/static/styles.css?v=dagger5">
+  <script type="module" src="/static/app.js?v=dagger5"></script>
+</head>
+<body>
+  <div class="cockpit">
+    <!-- 1. COMPACT TOP CONTROL BAR (44px) -->
+    <header class="topbar">
+      <div class="tb-group tb-brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span class="brand-title">ACOUSTIC COCKPIT</span>
+        <span class="brand-sub">AIE 3005</span>
+      </div>
+
+      <nav class="seg-group mode-tabs" aria-label="Workspace mode">
+        <button class="seg-btn active" data-mode="live" id="tab-live">LIVE DECODE</button>
+        <button class="seg-btn" data-mode="calibrate" id="tab-calibrate">CALIBRATE ROOM</button>
+        <button class="seg-btn" data-mode="replay" id="tab-replay">REPLAY</button>
+      </nav>
+
+      <div class="tb-group tb-profile">
+        <label class="tb-label" for="profile-select">PROFILE</label>
+        <select id="profile-select" class="tb-select" title="Active LoRA profile"></select>
+        <button id="btn-new-profile" class="tb-btn ghost" title="Create new room profile">+ New</button>
+      </div>
+
+      <div class="tb-group tb-audio">
+        <button id="btn-mic" class="tb-btn mic-off" title="Enable raw 48 kHz DSP-off microphone">
+          <span class="mic-led" id="mic-led"></span>
+          <span id="mic-label">Enable Mic</span>
+        </button>
+        <span class="pill mono" id="pill-latency" title="Last single-keystroke inference latency">-- ms</span>
+        <button id="btn-floor" class="tb-btn" title="Capture 1.5 s ambient room noise floor" disabled>
+          <span class="floor-fill" id="floor-fill"></span>
+          <span id="floor-label">Floor 1.5s</span>
+        </button>
+        <label class="thresh-wrap" title="Pure-audio onset trigger multiplier above room floor">
+          <span class="tb-label">ONSET</span>
+          <input id="onset-slider" type="range" min="2.5" max="12.0" step="0.5" value="6.0">
+          <span class="mono val" id="onset-val">6.0×</span>
+        </label>
+      </div>
+
+      <div class="tb-group tb-live-mode" id="live-submode-wrap">
+        <div class="seg-group compact">
+          <button class="seg-btn active" id="btn-blind" data-submode="blind" title="Zero keyboard listeners — pure audio stream">Blind Audio-Only</button>
+          <button class="seg-btn" id="btn-guided" data-submode="guided" title="Show reference prompt for live CER (still 100% pure audio)">Guided Prompt</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- MAIN 2-COLUMN 100vh WORKSPACE -->
+    <main class="workspace">
+      <!-- LEFT COLUMN: SIGNAL + QWERTY + DECODED TEXT (TOP) & BEAM TRELLIS (BOTTOM) -->
+      <section class="left-col">
+        <!-- TOP-LEFT ZONE -->
+        <div class="top-left-stack">
+          <!-- Live Scrolling Waveform + 0..22 kHz Spectrogram -->
+          <div class="panel signal-panel">
+            <div class="panel-bar">
+              <div class="bar-left">
+                <span class="panel-title">RAW SIGNAL · 44.1 kHz NYQUIST (0–22 kHz)</span>
+                <span class="micro-tag" id="signal-source-tag">IDLE</span>
+              </div>
+              <div class="bar-right mono">
+                <span class="stat-chip">LVL <b id="stat-lvl">— dB</b></span>
+                <span class="stat-chip">FLOOR <b id="stat-floor">— dB</b></span>
+                <span class="stat-chip" title="Noise/speech spikes rejected by 3-layer gate">REJ <b id="stat-rej">0</b></span>
+                <span class="stat-chip">LAST SNR <b id="stat-snr">— dB</b></span>
+              </div>
+            </div>
+            <div class="scope-stack">
+              <canvas id="wave-canvas" class="wave-canvas"></canvas>
+              <canvas id="spec-canvas" class="spec-canvas"></canvas>
+            </div>
+          </div>
+
+          <!-- High-Contrast Decoded Readout / Replay Transport / Room Calibration Strip -->
+          <div class="panel readout-panel">
+            <!-- LIVE DECODE & REPLAY READOUT VIEW -->
+            <div id="decode-readout-view" class="readout-view">
+              <div class="readout-bar">
+                <div class="bar-left">
+                  <!-- Replay controls shown only in REPLAY mode -->
+                  <div class="replay-controls" id="replay-controls" hidden>
+                    <select id="replay-dataset" class="mini-select" title="Replay dataset"></select>
+                    <select id="replay-prompt" class="mini-select prompt-sel" title="Real recorded Monkeytype prompt"></select>
+                    <button id="btn-replay-play" class="mini-btn primary">▶ Play</button>
+                    <button id="btn-replay-speed" class="mini-btn">1.0×</button>
+                    <input id="replay-scrub" type="range" min="0" max="0" value="0" class="replay-scrub" title="Step scrubber">
+                  </div>
+                  <!-- Live Decode controls shown in LIVE mode -->
+                  <div class="live-controls" id="live-controls">
+                    <span class="micro-tag emerald" id="live-audio-badge">PURE AUDIO</span>
+                    <button id="btn-arm" class="mini-btn" disabled title="Pause or Arm pure-audio onset detection">⏸ Pause</button>
+                    <button id="btn-undo" class="mini-btn" title="Undo last detected keystroke or word">⌫ Undo</button>
+                    <button id="btn-live-dagger" class="mini-btn" title="Record live OS keydowns &amp; unlabeled finger snaps in background to continuously fit DAgger (decoding remains 100% pure audio)">⚡ Live DAgger: OFF</button>
+                    <button id="btn-commit-word" class="mini-btn primary" title="Commit current word now">↵ Commit</button>
+                    <button id="btn-new-prompt" class="mini-btn" hidden>↻ Next</button>
+                    <button id="btn-clear-phrase" class="mini-btn">Clear</button>
+                  </div>
+                </div>
+                <div class="bar-right metric-pills" id="metric-pills">
+                  <div class="replay-metrics" id="replay-metrics" hidden>
+                    <div class="seg-group compact">
+                      <button class="seg-btn active" id="btn-lm-dict" data-lm="dict_lm">Dict LM</button>
+                      <button class="seg-btn" id="btn-lm-char" data-lm="char_3gram">Char 3g</button>
+                    </div>
+                    <span class="mpill" id="pill-cer">CER <b id="val-cer-raw">—</b> → <b class="em" id="val-cer-beam">—</b></span>
+                    <span class="mpill" id="pill-wer">WER <b class="em" id="val-wer-beam">—</b></span>
+                  </div>
+                  <div class="live-word-metrics" id="live-word-metrics">
+                    <span class="mpill" id="pill-word-acc" title="Guided word accuracy / committed word count"><span id="lbl-word-acc">WORDS</span> <b id="val-word-acc">0</b></span>
+                    <span class="mpill" id="pill-word-wer" title="Word Error Rate (Guided) or average acoustic Top-1 key confidence"><span id="lbl-word-wer">KEY CONF</span> <b class="em" id="val-word-wer">—</b></span>
+                    <span class="mpill" id="pill-live-extra" title="Noise/snap triggers blocked in this live session"><span id="lbl-live-extra">NOISE BLK</span> <b id="val-live-extra">0</b></span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Word-by-Word LIVE DECODE Lanes -->
+              <div class="word-lanes" id="live-word-lanes">
+                <div class="word-row" id="wlane-target" hidden>
+                  <span class="lane-lbl">TARGET WORD</span>
+                  <div class="word-target mono" id="txt-word-target"></div>
+                </div>
+                <div class="word-row primary-word-row">
+                  <span class="lane-lbl em">LIVE WORD</span>
+                  <div class="word-current-wrap mono">
+                    <span class="word-raw" id="txt-word-raw"><span class="placeholder">type word + Space…</span></span>
+                    <span class="word-arrow">→</span>
+                    <span class="word-best" id="txt-word-best">—</span>
+                    <div class="word-top3-chips" id="word-top3-chips"></div>
+                  </div>
+                </div>
+                <div class="word-row">
+                  <span class="lane-lbl">COMMITTED</span>
+                  <div class="word-committed-strip mono" id="word-committed-strip">
+                    <span class="placeholder">Spacebar or 1.15 s pause commits current word…</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Sentence REPLAY Lanes -->
+              <div class="text-lanes" id="replay-text-lanes" hidden>
+                <div class="text-lane" id="lane-target" hidden>
+                  <span class="lane-lbl">TARGET</span>
+                  <div class="lane-txt target-txt mono" id="txt-target"></div>
+                </div>
+                <div class="text-lane">
+                  <span class="lane-lbl">RAW ARGMAX</span>
+                  <div class="lane-txt raw-txt mono" id="txt-raw"><span class="placeholder">Waiting for acoustic keystrokes…</span></div>
+                </div>
+                <div class="text-lane primary-lane">
+                  <span class="lane-lbl em" id="lbl-beam-lane">BEAM + DICT LM</span>
+                  <div class="lane-txt beam-txt mono" id="txt-beam"><span class="placeholder">Decoded text appears live here…</span></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- CALIBRATE ROOM VIEW (DAgger Online Calibration) -->
+            <div id="calibrate-view" class="cal-view" hidden>
+              <div class="cal-top-bar">
+                <div class="cal-steps">
+                  <span class="cstep" id="cstep-floor">1. 2s Floor</span>
+                  <span class="cstep" id="cstep-sync">2. 5× Space Sync</span>
+                  <span class="cstep" id="cstep-type">3. DAgger Live Typing</span>
+                </div>
+                <div class="cal-actions">
+                  <button id="btn-cal-start" class="mini-btn primary">Start Capture</button>
+                  <button id="btn-cal-skip-sync" class="mini-btn" title="Reuse saved sync offset and jump straight to DAgger typing">Quick Type</button>
+                  <button id="btn-cal-save-test" class="mini-btn emerald-solid" disabled title="Save DAgger weights and jump to LIVE DECODE">💾 Save &amp; Test Live</button>
+                  <select id="cal-mix-mode" class="mini-select" title="Full-overfit training sample selection" hidden>
+                    <option value="auto">Auto</option>
+                    <option value="room_only">Pure Room Only</option>
+                    <option value="mixed">Mix w/ Air Base</option>
+                  </select>
+                  <button id="btn-adapt-lora" class="mini-btn" disabled title="Optional full batch overfit over stage3+stage4">⚡ Full Overfit (12 ep)</button>
+                </div>
+              </div>
+              <div class="cal-stage" id="cal-stage" tabindex="0">
+                <div class="cal-banner" id="cal-banner">
+                  <code>m2_air_base</code> is the protected base profile. Click <b>⚡ Start DAgger (Auto Room Profile)</b> to calibrate this room live.
+                </div>
+                <div class="dagger-stage" id="dagger-stage" hidden>
+                  <div class="dagger-kpis mono" id="dagger-kpis">
+                    <span class="dg-kpi" title="Prequential Top-1 accuracy over last 30 live typed keys BEFORE gradient update">LIVE KEY ACC (30) <b id="dg-kpi-acc">—</b></span>
+                    <span class="dg-kpi" title="Mispredicted keys upweighted 4× by DAgger">MISTAKES LEARNED (4×) <b id="dg-kpi-err">0</b></span>
+                    <span class="dg-kpi" title="Unlabeled finger-snaps / desk taps learned as 5× negative noise">SNAPS LEARNED (5×) <b id="dg-kpi-snap">0</b></span>
+                    <span class="dg-kpi" title="Fast cached-stage3 DAgger updates run">UPDATES <b id="dg-kpi-upd">#0</b></span>
+                  </div>
+                  <div class="dagger-line mono"><span class="dg-lbl">YOU TYPED:</span><span class="dg-txt" id="dagger-expert-line"><span class="placeholder">Type any English words + Space freely (DAgger adapts on every word)…</span></span></div>
+                  <div class="dagger-line mono"><span class="dg-lbl">GUESSED:</span><span class="dg-txt" id="dagger-guess-line"></span><span class="dg-hint" id="dagger-hint"></span></div>
+                </div>
+                <div class="cal-prompt mono" id="cal-prompt" hidden></div>
+                <div class="cal-sync-dots" id="cal-sync-dots" hidden>
+                  <span></span><span></span><span></span><span></span><span></span>
+                </div>
+              </div>
+              <div class="cal-foot mono">
+                <span id="cal-status-msg">Room samples: 0 (min 0/key) · Sync: 53.0 ms</span>
+                <div class="cal-prog-track" id="cal-prog-track" hidden>
+                  <div class="cal-prog-bar" id="cal-prog-bar"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- BOTTOM-LEFT ZONE: HERO 27-KEY PROBABILITY ACTIVATION MAP -->
+        <div class="panel keyboard-hero-panel">
+          <div class="panel-bar">
+            <div class="bar-left">
+              <span class="panel-title" id="kbd-panel-title">KEYBOARD PROBABILITY ACTIVATION MAP</span>
+              <span class="micro-tag accent" id="kbd-summary">Ready · Waiting for keystroke</span>
+            </div>
+            <div class="bar-right legend-inline" id="kbd-legend">
+              <span class="act-legend"><span>0%</span><i class="act-grad-bar"></i><span>100% (darker = higher p)</span></span>
+            </div>
+          </div>
+          <div class="keyboard-map-container" id="keyboard-map-container"></div>
+          <div class="kbd-history-strip" id="kbd-history-strip"></div>
+        </div>
+      </section>
+
+      <!-- RIGHT COLUMN: LIVE EMBEDDING SPACE CLUSTERING + TELEMETRY -->
+      <aside class="right-col">
+        <!-- 2D Embedding Space Clustering (Fig 4a -> 4b style) -->
+        <div class="panel embed-panel">
+          <div class="panel-bar">
+            <div class="bar-left">
+              <span class="panel-title">EMBEDDING SPACE (256d → 2d)</span>
+              <span class="viridis-legend" title="QWERTY horizontal key position, left (purple) to right (gold)">
+                <span>Q</span><i class="viridis-bar"></i><span>P</span>
+              </span>
+              <span class="micro-tag live-pulse" id="live-tsne-pill" hidden>LIVE t-SNE · #0</span>
+            </div>
+            <div class="bar-right mono">
+              <span class="stat-chip" title="Held-out 27-class character Top-1 accuracy">CHAR TOP-1 <b class="em" id="embed-val-acc">—</b></span>
+              <span class="stat-chip" id="embed-room-chip" hidden title="Rolling prequential Top-1 key accuracy during live DAgger typing"><span id="embed-room-lbl">DAGGER LIVE</span> <b class="cy" id="embed-room-acc">—</b></span>
+              <span class="stat-chip" title="Mean intra-class minus nearest-other-class cosine margin">SEP <b id="embed-sep">—</b></span>
+            </div>
+          </div>
+          <div class="embed-stage">
+            <canvas id="embed-canvas" class="embed-canvas"></canvas>
+          </div>
+          <div class="embed-controls">
+            <button id="btn-watch-adapt" class="mini-btn primary">▶ Replay Fit</button>
+            <input id="epoch-slider" type="range" min="0" max="0" step="0.05" value="0" class="epoch-slider" title="Scrub real training trajectory frames">
+            <span class="mono epoch-readout" id="epoch-readout">300 pts</span>
+          </div>
+        </div>
+
+        <!-- Compact Telemetry & Calibration Status Card -->
+        <div class="panel telemetry-panel">
+          <div class="panel-bar">
+            <div class="bar-left">
+              <span class="panel-title">SYSTEM &amp; PROFILE TELEMETRY</span>
+              <span class="tel-mode-line mono" id="tel-mode-line">—</span>
+            </div>
+            <span class="micro-tag" id="tel-device-badge">LOADING</span>
+          </div>
+          <div class="tel-grid mono">
+            <div class="tel-cell" title="Held-out 27-class character Top-1 / Top-3 accuracy across validation probe"><span>BASE CHAR ACC (1/3)</span><b id="tel-acc">—</b></div>
+            <div class="tel-cell" title="Prequential Top-1 accuracy on your real live keystrokes BEFORE each DAgger update"><span>DAGGER LIVE KEY ACC</span><b id="tel-dagger-acc">—</b></div>
+            <div class="tel-cell" title="Collected room keystrokes and learned finger-snap hard negatives"><span>ROOM KEYS / SNAPS</span><b id="tel-room-n">0 keys · 0 snaps</b></div>
+            <div class="tel-cell" title="Measured OS key-to-audio delay &amp; ambient room floor"><span>SYNC / NOISE FLOOR</span><b id="tel-sync">—</b></div>
+            <div class="tel-cell" title="256D cosine margin: mean same-key minus nearest-other-key similarity"><span>CLUSTER SEP (256d)</span><b id="tel-sep">—</b></div>
+            <div class="tel-cell" title="Median live neural inference latency per keystroke window"><span>AVG INFER LATENCY</span><b id="tel-lat">—</b></div>
+          </div>
+          <div class="tel-weak mono" id="tel-weak-line">
+            <span class="muted">Weakest keys:</span> <span id="tel-weak-keys">—</span>
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Inline Dark Modal for + New Profile -->
+  <div class="modal-backdrop" id="profile-modal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-head">
+        <h3 id="modal-title">Create Room Calibration Profile</h3>
+        <button class="modal-close" id="modal-close" aria-label="Close">×</button>
+      </div>
+      <p class="modal-desc">Saves room keystrokes to <code>checkpoints/demo_profiles/&lt;name&gt;/room_samples.npz</code> and updates embeddings live as you type.</p>
+      <label class="modal-label" for="new-profile-name">Profile Name</label>
+      <input id="new-profile-name" class="modal-input mono" type="text" placeholder="e.g. hall_live_1" maxlength="40" autocomplete="off">
+      <div class="modal-init-group">
+        <span class="modal-label">Starting Weights</span>
+        <label class="modal-radio">
+          <input type="radio" name="init-mode" value="m2_air_base" checked>
+          <span><b>Warm-Start from <code>m2_air_base</code></b><small>Recommended for 5–10 min pre-poster hall overfit (&lt;10% WER)</small></span>
+        </label>
+        <label class="modal-radio">
+          <input type="radio" name="init-mode" value="pretrained_supcon">
+          <span><b>Fresh Pretrained SupCon (Uncalibrated)</b><small>Watch scattered Fig 4a cloud cluster live as you type</small></span>
+        </label>
+      </div>
+      <div class="modal-error" id="modal-error" hidden></div>
+      <div class="modal-actions">
+        <button class="mini-btn" id="modal-cancel">Cancel</button>
+        <button class="mini-btn emerald-solid" id="modal-create">Create &amp; Switch</button>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

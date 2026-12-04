@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f5ef">
+  <title>Keystroke acoustic recorder · Signal Lab</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <header class="mast"><div class="wrap mast-inner">
+    <span class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>Signal Lab</span>
+    <span class="course">AIE 3005</span><span class="local"><i class="dot"></i> Local workspace</span>
+  </div></header>
+  <main class="wrap">
+    <h1>Keystroke recorder<span>.</span></h1>
+    <p class="intro">Capture continuous built-in microphone audio paired with physical keydown and keyup timestamps for few-shot hardware adaptation.</p>
+    <section class="card suite-bar" id="suite-bar" hidden aria-label="Guided 3-take suite">
+      <div class="suite-head">
+        <div class="suite-steps" id="suite-steps">
+          <span class="suite-step active" data-step="0">1. Support · 36 keys × 25</span>
+          <span class="suite-step" data-step="1">2. Query · 36 keys × 15</span>
+          <span class="suite-step" data-step="2">3. Monkeytype · 60 words</span>
+        </div>
+        <div class="suite-actions">
+          <button class="primary" id="suite-next" disabled>Enable mic to begin</button>
+        </div>
+      </div>
+      <p class="suite-note" id="suite-note">Click Enable microphone on the right, verify DSP badges are off, then click Start Step 1.</p>
+      <div class="suite-downloads" id="suite-downloads" hidden></div>
+    </section>
+    <div class="layout">
+      <div class="workspace">
+        <section class="signal" aria-labelledby="signal-title">
+          <div class="panel-head"><h2 id="signal-title">Microphone signal</h2><span class="status" id="signal-state">Offline</span></div>
+          <div class="scope"><canvas aria-label="Live microphone waveform" id="wave"></canvas><div class="scale" aria-hidden="true"><span>+1</span><span>0</span><span>−1</span></div></div>
+          <div class="readouts"><div>RMS<strong id="rms">—</strong></div><div>Peak hold<strong id="peak">—</strong></div><div>Clipped samples<strong id="clips">0</strong></div><div>Take length<strong id="duration">00:00</strong></div></div>
+        </section>
+
+        <section class="card typing" aria-labelledby="typing-title">
+          <div class="panel-head">
+            <h2 id="typing-title">Typing capture</h2>
+            <span class="tag" id="passage-no">Ready</span>
+          </div>
+
+          <div class="calibration-box" id="calibration-box" hidden>
+            <div class="cal-head">
+              <strong id="cal-title">Calibration</strong>
+              <span class="tag" id="cal-badge">Step 1 / 2</span>
+            </div>
+            <p id="cal-instructions"></p>
+            <div class="cal-bar"><div class="cal-fill" id="cal-fill"></div></div>
+            <div class="tap-dots" id="tap-dots" hidden aria-label="Sync tap progress">
+              <span></span><span></span><span></span><span></span><span></span>
+            </div>
+          </div>
+
+          <div class="typing-stage" id="stage" tabindex="0" role="textbox" aria-label="Typing capture area" aria-describedby="type-hint">
+            <p class="prompt" id="prompt"></p>
+            <div class="focus-note" id="focus-note" hidden>Click here or press any key to keep capturing</div>
+          </div>
+
+          <div class="quota-banner" id="quota-banner" hidden>
+            All target keys reached the session quota. Click <strong>Finish &amp; review</strong> to export, or keep typing for extra samples.
+          </div>
+
+          <div class="typing-foot">
+            <small id="type-hint">Type at a natural, relaxed pace — no speed race.</small>
+            <span id="progress">0 / 36 keys at quota</span>
+          </div>
+          <p class="pace-hint" id="pace-hint" hidden>Slightly calmer spacing helps prevent adjacent keystrokes from overlapping.</p>
+
+          <div class="heatmap" id="heatmap" aria-label="Per-key quota progress"></div>
+        </section>
+
+        <section class="card review" id="review" hidden aria-labelledby="review-title">
+          <div class="panel-head"><h2 id="review-title" tabindex="-1">Session review</h2><span class="tag">In memory</span></div>
+          <audio id="playback" controls preload="metadata" aria-label="Recorded audio"></audio>
+          <dl id="stats"></dl>
+          <div class="actions"><button class="primary" id="bundle">Download ZIP</button><a id="wav" download="audio.wav">Audio WAV</a><a id="json" download="events.json">Session JSON</a></div>
+        </section>
+      </div>
+
+      <aside class="card settings">
+        <div class="panel-head"><h2>Session setup</h2><span class="sliders" aria-hidden="true">☷</span></div>
+        <fieldset id="fields">
+          <label for="workflow">Workflow</label>
+          <select id="workflow">
+            <option value="single">Single take (manual)</option>
+            <option value="suite">Guided 3-take suite (Support → Query → Text)</option>
+          </select>
+          <label for="device">Device ID</label><input id="device" maxlength="64" placeholder="e.g. mba_m2, mbp_14">
+          <label for="role">Session type</label>
+          <select id="role">
+            <option value="support">Support</option>
+            <option value="query">Query</option>
+            <option value="monkeytype">Monkeytype text</option>
+            <option value="pilot">Pilot</option>
+          </select>
+          <label for="mode">Typing mode</label>
+          <select id="mode">
+            <option value="36-key">36 keys (a–z + 0–9)</option>
+            <option value="letters">Letters only (a–z)</option>
+            <option value="text">Monkeytype text (a–z words)</option>
+            <option value="digits">Digits (0–9)</option>
+          </select>
+          <label for="quota-preset">Target quota per key</label>
+          <select id="quota-preset">
+            <option value="25">Support (25 / key)</option>
+            <option value="15">Query (15 / key)</option>
+            <option value="5">Quick test (5 / key)</option>
+            <option value="custom">Custom</option>
+          </select>
+          <input id="quota-custom" type="number" min="1" max="100" value="25" hidden aria-label="Custom target quota">
+          <label for="room">Room note <small>Optional</small></label><input id="room" maxlength="240" placeholder="e.g. Quiet study, window closed">
+          <hr>
+          <label for="mic">Microphone</label><select id="mic"><option value="">System default</option></select>
+        </fieldset>
+        <button class="secondary full" id="connect">Enable microphone</button>
+        <div class="pills" id="pills" aria-label="Capture settings"></div>
+        <p id="warning" class="warning" hidden></p>
+        <div class="controls">
+          <button class="primary full" id="record" disabled><i class="record-dot" aria-hidden="true"></i><span id="record-label">Start recording</span></button>
+          <button class="secondary full" id="pause" hidden>Pause typing</button>
+        </div>
+        <p class="feedback" id="message" role="status">Enable the microphone to check raw audio settings.</p>
+      </aside>
+    </div>
+  </main>
+  <noscript>This recorder requires JavaScript.</noscript>
+</body>
+</html>
